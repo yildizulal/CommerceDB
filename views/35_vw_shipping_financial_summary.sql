@@ -1,0 +1,133 @@
+USE CommerceDB;
+GO
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+
+ CREATE OR ALTER VIEW dbo.vw_ShippingFinancialSummary AS
+WITH Currencies AS ( SELECT CurrencyCode
+FROM ( VALUES ('TRY'), ('USD'), ('EUR') ) AS C(CurrencyCode) ), OrderFinancialMetrics AS ( SELECT CurrencyCode, COUNT_BIG(*) AS TotalOrders,
+    SUM ( CASE WHEN OrderStatus <> 'CANCELLED' THEN ShippingAmount ELSE 0 END ) AS TotalOrderShippingCharges,
+    SUM ( CASE WHEN OrderStatus = 'CANCELLED' THEN ShippingAmount ELSE 0 END ) AS CancelledOrderShippingCharges,
+SUM(CASE WHEN OrderStatus <> 'CANCELLED' THEN BaseShippingAmount ELSE 0 END) AS TotalOrderBaseShippingAmount,
+SUM(CASE WHEN OrderStatus <> 'CANCELLED' THEN ShippingDiscountAmount ELSE 0 END) AS TotalOrderShippingDiscountAmount,
+SUM(CASE WHEN OrderStatus = 'CANCELLED' THEN ShippingDiscountAmount ELSE 0 END) AS CancelledOrderShippingDiscountAmount,
+COUNT_BIG(CASE WHEN OrderStatus <> 'CANCELLED' AND ShippingDiscountAmount > 0 THEN 1 END) AS ShippingDiscountedOrders,
+COUNT_BIG(CASE WHEN OrderStatus <> 'CANCELLED' AND ShippingDiscountAmount > 0 AND ShippingAmount = 0 THEN 1 END) AS FreeShippingCampaignOrders,
+COUNT_BIG(CASE WHEN OrderStatus = 'PARTIALLY_RETURNED' THEN 1 END) AS PartiallyReturnedOrders,
+COUNT_BIG(CASE WHEN OrderStatus = 'DELIVERY_FAILED' THEN 1 END) AS DeliveryFailedOrders,
+SUM(CASE WHEN OrderStatus = 'DELIVERY_FAILED' THEN ShippingAmount ELSE 0 END) AS DeliveryFailedOrderShippingCharges,
+SUM(CASE WHEN OrderStatus = 'PARTIALLY_RETURNED' THEN ShippingAmount ELSE 0 END) AS PartiallyReturnedOrderShippingCharges,
+COUNT_BIG(CASE WHEN BaseShippingAmount - ShippingDiscountAmount <> ShippingAmount THEN 1 END) AS InconsistentOrderShippingCount
+FROM dbo.Orders
+GROUP BY CurrencyCode ), ShipmentFinancialMetrics AS ( SELECT CurrencyCode, COUNT_BIG(*) AS TotalShipments,
+    COUNT(DISTINCT OrderId) AS TotalOrdersWithShipments,
+    SUM(CAST(IsActiveShipment AS BIGINT)) AS ActiveShipments,
+    SUM(CAST(IsCancelled AS BIGINT)) AS CancelledShipments,
+    SUM(CAST(IsReturned AS BIGINT)) AS ReturnedShipments,
+    SUM ( CASE WHEN ShippedAt IS NOT NULL THEN CAST(1 AS BIGINT) ELSE 0 END ) AS DispatchedShipments,
+    SUM ( CASE WHEN ShipmentStatus = 'DELIVERED' THEN CAST(1 AS BIGINT) ELSE 0 END ) AS DeliveredShipments,
+    SUM(ShippingCharge) AS TotalRecordedShippingCharges,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' THEN ShippingCharge ELSE 0 END ) AS TotalShippingCharges,
+    SUM ( CASE WHEN ShipmentStatus = 'CANCELLED' THEN ShippingCharge ELSE 0 END ) AS CancelledShippingCharges,
+    SUM ( CASE WHEN ShippedAt IS NOT NULL THEN ShippingCharge ELSE 0 END ) AS DispatchedShippingCharges,
+    SUM ( CASE WHEN ShipmentStatus = 'DELIVERED' THEN ShippingCharge ELSE 0 END ) AS DeliveredShippingCharges,
+    SUM ( CASE WHEN ShipmentStatus = 'RETURNED' THEN ShippingCharge ELSE 0 END ) AS ReturnedShippingCharges,
+    SUM(COALESCE(ActualShippingCost, 0)) AS TotalActualShippingCost, COUNT_BIG(ActualShippingCost) AS ShipmentsWithKnownCost,
+    SUM ( CASE WHEN ShippedAt IS NOT NULL AND ActualShippingCost IS NULL THEN CAST(1 AS BIGINT) ELSE 0 END ) AS DispatchedShipmentsWithUnknownCost,
+    SUM ( CASE WHEN ShippedAt IS NOT NULL THEN COALESCE(ActualShippingCost, 0) ELSE 0 END ) AS DispatchedShippingCost,
+    SUM ( CASE WHEN ShipmentStatus = 'DELIVERED' THEN COALESCE(ActualShippingCost, 0) ELSE 0 END ) AS DeliveredShippingCost,
+    SUM ( CASE WHEN ShipmentStatus = 'RETURNED' THEN COALESCE(ActualShippingCost, 0) ELSE 0 END ) AS ReturnedShippingCost,
+    SUM ( CASE WHEN ShipmentStatus = 'CANCELLED' THEN COALESCE(ActualShippingCost, 0) ELSE 0 END ) AS CancelledShippingCost,
+    AVG ( CASE WHEN ShippedAt IS NOT NULL THEN ActualShippingCost END ) AS AverageDispatchedShippingCost,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' AND ActualShippingCost IS NOT NULL THEN ShippingCharge ELSE 0 END ) AS KnownCostShippingCharges,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' AND ActualShippingCost IS NOT NULL THEN ActualShippingCost ELSE 0 END ) AS KnownCostShippingExpenses,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' AND ActualShippingCost IS NOT NULL THEN ShippingGrossProfit ELSE 0 END ) AS KnownCostShippingGrossProfit,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' AND ActualShippingCost IS NOT NULL AND ShippingCharge > ActualShippingCost THEN CAST(1 AS BIGINT) ELSE 0 END ) AS ProfitableShipments,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' AND ActualShippingCost IS NOT NULL AND ShippingCharge < ActualShippingCost THEN CAST(1 AS BIGINT) ELSE 0 END ) AS LossMakingShipments,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' AND ActualShippingCost IS NOT NULL AND ShippingCharge = ActualShippingCost THEN CAST(1 AS BIGINT) ELSE 0 END ) AS BreakEvenShipments,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' AND ShippingCharge = 0 THEN CAST(1 AS BIGINT) ELSE 0 END ) AS FreeShippingShipments,
+    SUM ( CASE WHEN ShipmentStatus <> 'CANCELLED' AND ShippingCharge = 0 THEN COALESCE(ActualShippingCost, 0) ELSE 0 END ) AS FreeShippingCost,
+    SUM ( CASE WHEN IsCashOnDelivery = 1 AND ShipmentStatus <> 'CANCELLED' THEN CAST(1 AS BIGINT) ELSE 0 END ) AS CashOnDeliveryShipments,
+    SUM ( CASE WHEN IsCashOnDelivery = 1 AND ShipmentStatus <> 'CANCELLED' THEN CashOnDeliveryAmount ELSE 0 END ) AS TotalCashOnDeliveryAmount,
+    SUM ( CASE WHEN IsCashOnDelivery = 1 AND ShipmentStatus = 'DELIVERED' THEN CashOnDeliveryAmount ELSE 0 END ) AS DeliveredCashOnDeliveryAmount,
+    SUM ( CASE WHEN IsCashOnDelivery = 1 AND ShipmentStatus IN ( 'PENDING', 'PREPARING', 'READY_TO_SHIP', 'SHIPPED', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERY_FAILED' ) THEN CashOnDeliveryAmount ELSE 0 END ) AS OutstandingCashOnDeliveryAmount,
+    SUM(TotalShippedQuantity) AS TotalShippedQuantity,
+    SUM ( CASE WHEN ShippedAt IS NOT NULL THEN PackageWeightKg ELSE 0 END ) AS TotalDispatchedWeightKg,
+    SUM ( CASE WHEN ShippedAt IS NOT NULL AND ActualShippingCost IS NOT NULL THEN TotalShippedQuantity ELSE 0 END ) AS KnownCostShippedQuantity,
+    SUM ( CASE WHEN ShippedAt IS NOT NULL AND ActualShippingCost IS NOT NULL AND PackageWeightKg > 0 THEN ActualShippingCost ELSE 0 END ) AS KnownWeightShippingCost,
+    SUM ( CASE WHEN ShippedAt IS NOT NULL AND ActualShippingCost IS NOT NULL AND PackageWeightKg > 0 THEN PackageWeightKg ELSE 0 END ) AS KnownCostDispatchedWeightKg
+FROM dbo.vw_ShipmentOverview
+GROUP BY CurrencyCode ), CurrencyValidation AS ( SELECT O.CurrencyCode, COUNT_BIG(*) AS CurrencyMismatchCount
+FROM dbo.Shipments AS S INNER JOIN dbo.Orders AS O ON S.OrderId = O.OrderId WHERE S.CurrencyCode COLLATE Latin1_General_100_BIN2 <> O.CurrencyCode COLLATE Latin1_General_100_BIN2
+GROUP BY O.CurrencyCode ) SELECT C.CurrencyCode,
+    COALESCE(O.TotalOrders, 0) AS TotalOrders,
+    COALESCE(S.TotalOrdersWithShipments, 0) AS TotalOrdersWithShipments,
+    COALESCE(O.TotalOrderShippingCharges, 0) AS TotalOrderShippingCharges,
+    COALESCE(O.CancelledOrderShippingCharges, 0) AS CancelledOrderShippingCharges,
+    COALESCE(S.TotalShipments, 0) AS TotalShipments,
+    COALESCE(S.ActiveShipments, 0) AS ActiveShipments,
+    COALESCE(S.DispatchedShipments, 0) AS DispatchedShipments,
+    COALESCE(S.DeliveredShipments, 0) AS DeliveredShipments,
+    COALESCE(S.ReturnedShipments, 0) AS ReturnedShipments,
+    COALESCE(S.CancelledShipments, 0) AS CancelledShipments,
+    COALESCE(S.TotalRecordedShippingCharges, 0) AS TotalRecordedShippingCharges,
+    COALESCE(S.TotalShippingCharges, 0) AS TotalShippingCharges,
+    COALESCE(S.CancelledShippingCharges, 0) AS CancelledShippingCharges,
+    COALESCE(S.DispatchedShippingCharges, 0) AS DispatchedShippingCharges,
+    COALESCE(S.DeliveredShippingCharges, 0) AS DeliveredShippingCharges,
+    COALESCE(S.ReturnedShippingCharges, 0) AS ReturnedShippingCharges,
+    CASE WHEN COALESCE(V.CurrencyMismatchCount, 0) > 0 THEN NULL ELSE CAST ( COALESCE(O.TotalOrderShippingCharges, 0) AS DECIMAL(28, 2) ) - CAST ( COALESCE(S.TotalShippingCharges, 0) AS DECIMAL(28, 2) ) END AS ShippingChargeAllocationDifference,
+    COALESCE(S.TotalActualShippingCost, 0) AS TotalActualShippingCost,
+    COALESCE(S.ShipmentsWithKnownCost, 0) AS ShipmentsWithKnownCost,
+    COALESCE(S.DispatchedShipmentsWithUnknownCost, 0) AS DispatchedShipmentsWithUnknownCost,
+    COALESCE(S.DispatchedShippingCost, 0) AS DispatchedShippingCost,
+    COALESCE(S.DeliveredShippingCost, 0) AS DeliveredShippingCost,
+    COALESCE(S.ReturnedShippingCost, 0) AS ReturnedShippingCost,
+    COALESCE(S.CancelledShippingCost, 0) AS CancelledShippingCost,
+    CAST ( S.AverageDispatchedShippingCost AS DECIMAL(19, 2) ) AS AverageDispatchedShippingCost,
+    COALESCE(S.KnownCostShippingCharges, 0) AS KnownCostShippingCharges,
+    COALESCE(S.KnownCostShippingExpenses, 0) AS KnownCostShippingExpenses,
+    COALESCE(S.KnownCostShippingGrossProfit, 0) AS KnownCostShippingGrossProfit,
+    CAST ( S.KnownCostShippingGrossProfit * 100.0 / NULLIF(S.KnownCostShippingCharges, 0) AS DECIMAL(19, 2) ) AS ShippingGrossMarginPercentage,
+    CAST ( S.KnownCostShippingCharges * 100.0 / NULLIF(S.KnownCostShippingExpenses, 0) AS DECIMAL(19, 2) ) AS ShippingCostRecoveryRate,
+    COALESCE(S.ProfitableShipments, 0) AS ProfitableShipments,
+    COALESCE(S.LossMakingShipments, 0) AS LossMakingShipments,
+    COALESCE(S.BreakEvenShipments, 0) AS BreakEvenShipments,
+    COALESCE(S.FreeShippingShipments, 0) AS FreeShippingShipments,
+    COALESCE(S.FreeShippingCost, 0) AS FreeShippingCost,
+    CAST ( S.FreeShippingShipments * 100.0 / NULLIF ( S.TotalShipments - S.CancelledShipments, 0 ) AS DECIMAL(9, 2) ) AS FreeShippingRate,
+    COALESCE(S.CashOnDeliveryShipments, 0) AS CashOnDeliveryShipments,
+    COALESCE(S.TotalCashOnDeliveryAmount, 0) AS TotalCashOnDeliveryAmount,
+    COALESCE(S.DeliveredCashOnDeliveryAmount, 0) AS DeliveredCashOnDeliveryAmount,
+    COALESCE(S.OutstandingCashOnDeliveryAmount, 0) AS OutstandingCashOnDeliveryAmount,
+    COALESCE(S.TotalShippedQuantity, 0) AS TotalShippedQuantity,
+    COALESCE(S.TotalDispatchedWeightKg, 0) AS TotalDispatchedWeightKg,
+    CAST ( CAST(S.DispatchedShippingCost AS DECIMAL(28, 2)) / NULLIF(S.KnownCostShippedQuantity, 0) AS DECIMAL(19, 2) ) AS ShippingCostPerProduct,
+    CAST ( CAST(S.KnownWeightShippingCost AS DECIMAL(28, 2)) / NULLIF ( CAST ( S.KnownCostDispatchedWeightKg AS DECIMAL(28, 3) ), 0 ) AS DECIMAL(19, 2) ) AS ShippingCostPerKg,
+    CAST ( ( S.DispatchedShipments - S.DispatchedShipmentsWithUnknownCost ) * 100.0 / NULLIF(S.DispatchedShipments, 0) AS DECIMAL(9, 2) ) AS DispatchedCostCoverageRate,
+    COALESCE(V.CurrencyMismatchCount, 0) AS CurrencyMismatchCount,
+    CASE WHEN COALESCE(V.CurrencyMismatchCount, 0) > 0 THEN 'CURRENCY_REVIEW_REQUIRED' WHEN COALESCE(S.TotalShipments, 0) = 0 THEN 'NO_SHIPPING_ACTIVITY' WHEN COALESCE(S.DispatchedShipments, 0) = 0 THEN 'NO_DISPATCH_ACTIVITY' WHEN S.DispatchedShipmentsWithUnknownCost > 0 THEN 'INCOMPLETE_COST_DATA' WHEN S.KnownCostShippingGrossProfit > 0 THEN 'PROFITABLE' WHEN S.KnownCostShippingGrossProfit < 0 THEN 'LOSS_MAKING' ELSE 'BREAK_EVEN' END AS ShippingFinancialStatus,
+COALESCE(O.TotalOrderBaseShippingAmount, 0) AS TotalOrderBaseShippingAmount,
+COALESCE(O.TotalOrderShippingDiscountAmount, 0) AS TotalOrderShippingDiscountAmount,
+COALESCE(O.CancelledOrderShippingDiscountAmount, 0) AS CancelledOrderShippingDiscountAmount,
+COALESCE(O.ShippingDiscountedOrders, 0) AS ShippingDiscountedOrders,
+COALESCE(O.FreeShippingCampaignOrders, 0) AS FreeShippingCampaignOrders,
+COALESCE(O.PartiallyReturnedOrders, 0) AS PartiallyReturnedOrders,
+COALESCE(O.DeliveryFailedOrders, 0) AS DeliveryFailedOrders,
+COALESCE(O.DeliveryFailedOrderShippingCharges, 0) AS DeliveryFailedOrderShippingCharges,
+COALESCE(O.PartiallyReturnedOrderShippingCharges, 0) AS PartiallyReturnedOrderShippingCharges,
+COALESCE(O.InconsistentOrderShippingCount, 0) AS InconsistentOrderShippingCount,
+CAST(CAST(O.TotalOrderShippingDiscountAmount AS DECIMAL(28,2)) * 100.0 / NULLIF(CAST(O.TotalOrderBaseShippingAmount AS DECIMAL(28,2)),0) AS DECIMAL(19,2)) AS OrderShippingDiscountRate,
+CAST(CASE WHEN COALESCE(O.InconsistentOrderShippingCount,0)=0 THEN 1 ELSE 0 END AS BIT) AS IsOrderShippingFinanciallyConsistent,
+CAST(CASE WHEN COALESCE(V.CurrencyMismatchCount,0)=0 THEN 1 ELSE 0 END AS BIT) AS IsShipmentCurrencyConsistent
+FROM Currencies AS C
+LEFT JOIN OrderFinancialMetrics AS O ON C.CurrencyCode COLLATE Latin1_General_100_BIN2 = O.CurrencyCode COLLATE Latin1_General_100_BIN2
+LEFT JOIN ShipmentFinancialMetrics AS S ON C.CurrencyCode COLLATE Latin1_General_100_BIN2 = S.CurrencyCode COLLATE Latin1_General_100_BIN2
+LEFT JOIN CurrencyValidation AS V ON C.CurrencyCode COLLATE Latin1_General_100_BIN2 = V.CurrencyCode COLLATE Latin1_General_100_BIN2; 
+GO
+
+SELECT CurrencyCode, TotalOrders, TotalOrderBaseShippingAmount, TotalOrderShippingDiscountAmount, TotalOrderShippingCharges, ShippingDiscountedOrders, FreeShippingCampaignOrders, PartiallyReturnedOrders, DeliveryFailedOrders, CurrencyMismatchCount, InconsistentOrderShippingCount, CASE WHEN IsOrderShippingFinanciallyConsistent = 1 AND IsShipmentCurrencyConsistent = 1 THEN 'PASSED' ELSE 'FAILED' END AS FinancialIntegrationStatus
+FROM dbo.vw_ShippingFinancialSummary
+ORDER BY CurrencyCode;
+GO

@@ -1,0 +1,58 @@
+# ==========================================
+# CommerceDB - Git Ignore
+# ==========================================
+
+# SQL Server database files
+*.mdf
+*.ndf
+*.ldf
+
+# Database backups
+*.bak
+*.trn
+*.dif
+*.bacpac
+*.dacpac
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+secrets.json
+credentials.json
+connectionstrings.json
+
+# Visual Studio Code
+.vscode/
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+
+# Temporary files
+*.tmp
+*.temp
+*.swp
+*.old
+
+# Logs
+*.log
+logs/
+
+# SQL Server Management Studio
+*.ssms_suo
+*.sqlplan
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local project documentation
+project_structure.txt
+
+# Archives
+*.zip
+*.rar
+*.7z
